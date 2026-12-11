@@ -11,7 +11,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { useToast } from "@/components/ui/toast"
 import { Combobox } from "@/components/ui/combobox"
 import { cn, formatDate, UNITS, exportToCSV } from "@/lib/utils"
-import { Plus, ArrowUpCircle, ArrowDownCircle, Search, Trash2, ArrowLeftRight, X, Download } from "lucide-react"
+import { Plus, ArrowUpCircle, ArrowDownCircle, Search, Trash2, ArrowLeftRight, X, Download, RotateCcw, ChevronDown, ChevronUp, Loader2 } from "lucide-react"
+import { movementService } from "@/lib/api/apiService"
 import { computeLocationId } from "@/lib/store/useWarehouseStore"
 import { useLocation as useRouterLocation } from "react-router-dom"
 
@@ -36,7 +37,42 @@ export default function StockMovement() {
   const transferStock = useWarehouseStore(s => s.transferStock)
   const swapLocations = useWarehouseStore(s => s.swapLocations)
   const deleteMovement = useWarehouseStore(s => s.deleteMovement)
+  const restoreMovement = useWarehouseStore(s => s.restoreMovement)
   const { toast } = useToast()
+
+  const [deletedOpen, setDeletedOpen] = React.useState(false)
+  const [deletedList, setDeletedList] = React.useState([])
+  const [deletedLoading, setDeletedLoading] = React.useState(false)
+  const [restoringId, setRestoringId] = React.useState(null)
+
+  const handleToggleDeleted = async () => {
+    const next = !deletedOpen
+    setDeletedOpen(next)
+    if (next) {
+      setDeletedLoading(true)
+      try {
+        const data = await movementService.getDeleted()
+        setDeletedList(Array.isArray(data) ? data : [])
+      } catch (err) {
+        toast({ title: "Failed to load deleted movements", description: err.message, variant: "destructive" })
+      } finally {
+        setDeletedLoading(false)
+      }
+    }
+  }
+
+  const handleRestore = async (mov) => {
+    setRestoringId(mov.id)
+    try {
+      await restoreMovement(mov.id)
+      setDeletedList(prev => prev.filter(item => item.id !== mov.id))
+      toast({ title: "Movement restored", description: `${mov.type} of ${mov.quantity} ${mov.unit || "PCS"} for ${mov.materialId} restored.`, variant: "success" })
+    } catch (err) {
+      toast({ title: "Restore failed", description: err.message, variant: "destructive" })
+    } finally {
+      setRestoringId(null)
+    }
+  }
 
   const [open, setOpen] = React.useState(false)
   const [transferOpen, setTransferOpen] = React.useState(false)
@@ -880,6 +916,101 @@ export default function StockMovement() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Deleted Movements Bottom Drawer */}
+      <Card className="glass border-border/70">
+        <button
+          type="button"
+          onClick={handleToggleDeleted}
+          className="w-full flex items-center justify-between px-5 py-3.5 text-left hover:bg-secondary/30 transition-colors rounded-xl"
+        >
+          <div className="flex items-center gap-2.5">
+            <Trash2 size={15} className="text-muted-foreground" />
+            <span className="text-sm font-semibold text-foreground">Deleted Movements (Last 30 Days)</span>
+            {deletedOpen && !deletedLoading && (
+              <span className="text-xs font-mono px-2 py-0.5 rounded-full bg-secondary text-muted-foreground">
+                {deletedList.length}
+              </span>
+            )}
+          </div>
+          {deletedOpen ? <ChevronUp size={16} className="text-muted-foreground" /> : <ChevronDown size={16} className="text-muted-foreground" />}
+        </button>
+
+        {deletedOpen && (
+          <CardContent className="p-0 border-t border-border/60">
+            {deletedLoading ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+                <Loader2 size={16} className="animate-spin" /> Loading deleted movements...
+              </div>
+            ) : deletedList.length === 0 ? (
+              <div className="text-center py-8 text-sm text-muted-foreground">
+                No deleted movements found in the last 30 days.
+              </div>
+            ) : (
+              <div className="overflow-x-auto w-full">
+                <table className="w-full wms-table min-w-[750px]">
+                  <thead>
+                    <tr>
+                      <th className="text-left">Date</th>
+                      <th className="text-left">Material</th>
+                      <th className="text-left">Location</th>
+                      <th className="text-center">Type</th>
+                      <th className="text-right">Qty</th>
+                      <th className="text-left">Reference</th>
+                      <th className="text-left">Deleted On</th>
+                      <th className="text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {deletedList.map(m => {
+                      const mat = materials.find(x => x.id === m.materialId)
+                      const matDesc = mat ? (mat.name || mat.description) : ""
+                      return (
+                        <tr key={m.id} className="opacity-80 hover:opacity-100">
+                          <td className="text-xs text-muted-foreground whitespace-nowrap">{formatDate(m.date)}</td>
+                          <td>
+                            <p className="font-medium text-foreground text-xs">{matDesc || m.materialId}</p>
+                            <p className="text-[10px] font-mono text-muted-foreground">{m.materialId}</p>
+                          </td>
+                          <td><LocationBadge locationId={m.locationId} /></td>
+                          <td className="text-center">
+                            {m.type === "IN"
+                              ? <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400"><ArrowUpCircle size={12}/>IN</span>
+                              : <span className="inline-flex items-center gap-1 text-xs font-bold text-red-600 dark:text-red-400"><ArrowDownCircle size={12}/>OUT</span>
+                            }
+                          </td>
+                          <td className="text-right font-mono text-sm">
+                            <span className={m.type === "IN" ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}>
+                              {m.type === "OUT" ? "-" : "+"}{m.quantity}
+                            </span>
+                            <span className="text-muted-foreground text-xs ml-1">{m.unit || mat?.unit || ""}</span>
+                          </td>
+                          <td className="text-xs font-mono text-muted-foreground">{m.reference || "—"}</td>
+                          <td className="text-xs text-muted-foreground whitespace-nowrap">
+                            {m.deletedAt ? formatDate(m.deletedAt) : "Legacy"}
+                          </td>
+                          <td className="text-right">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={restoringId === m.id}
+                              onClick={() => handleRestore(m)}
+                              className="h-7 px-2.5 text-xs gap-1 text-primary border-primary/40 hover:bg-primary/10"
+                            >
+                              {restoringId === m.id ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}
+                              Restore
+                            </Button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        )}
+      </Card>
     </div>
   )
 }

@@ -253,6 +253,13 @@ const useWarehouseStore = create((set, get) => ({
     get()._recompute()
   },
 
+  restoreMovement: async (id) => {
+    const restored = await movementService.restore(id)
+    set(state => ({ movements: [restored, ...state.movements] }))
+    get()._recompute()
+    return restored
+  },
+
   // ─── MATERIAL MASTER ACTIONS ──────────────────────────────────────────
 
   addMaterial: async (material) => {

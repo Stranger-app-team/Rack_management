@@ -200,17 +200,65 @@ router.post('/swap', requireAuth, async (req, res, next) => {
 })
 
 /**
+ * GET /api/movements/deleted
+ * Returns soft-deleted movements from the last 30 days (plus legacy deleted ones without deletedAt)
+ */
+router.get('/deleted', requireAuth, async (req, res, next) => {
+  try {
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+    const deletedMovements = await Movement.find({
+      isDeleted: true,
+      $or: [
+        { deletedAt: { $gte: thirtyDaysAgo } },
+        { deletedAt: { $exists: false } },
+        { deletedAt: null },
+      ],
+    })
+      .sort({ deletedAt: -1, date: -1, createdAt: -1 })
+      .lean()
+    res.json(deletedMovements)
+  } catch (err) { next(err) }
+})
+
+/**
  * DELETE /api/movements/:id
  */
 router.delete('/:id', requireAuth, async (req, res, next) => {
   try {
     const deleted = await Movement.findOneAndUpdate(
       { id: req.params.id, isDeleted: { $ne: true } },
-      { isDeleted: true },
+      { isDeleted: true, deletedAt: new Date() },
       { new: true }
     )
     if (!deleted) return res.status(404).json({ error: `Movement ${req.params.id} not found.` })
     res.json({ message: `Movement ${req.params.id} deleted.` })
+  } catch (err) { next(err) }
+})
+
+/**
+ * PATCH /api/movements/:id/restore
+ * Restores a soft-deleted movement after checking for location conflicts
+ */
+router.patch('/:id/restore', requireAuth, async (req, res, next) => {
+  try {
+    const mov = await Movement.findOne({ id: req.params.id, isDeleted: true })
+    if (!mov) return res.status(404).json({ error: `Deleted movement ${req.params.id} not found.` })
+
+    // Safety check: verify location still exists and isn't assigned to a different material
+    const loc = await Location.findOne({ locationId: mov.locationId, isDeleted: { $ne: true } })
+    if (!loc) {
+      return res.status(400).json({ error: `Cannot restore: Location ${mov.locationId} no longer exists.` })
+    }
+    if (loc.materialId && loc.materialId !== mov.materialId) {
+      return res.status(400).json({
+        error: `Cannot restore: Location ${mov.locationId} is now assigned to ${loc.materialId}.`,
+      })
+    }
+
+    mov.isDeleted = false
+    mov.deletedAt = null
+    await mov.save()
+    res.json(mov)
   } catch (err) { next(err) }
 })
 

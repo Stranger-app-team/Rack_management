@@ -55,5 +55,7 @@ export const movementService = {
   transfer: (data)     => api.post('/movements/transfer', data),
   swap:     (data)     => api.post('/movements/swap', data),
   delete:   (id)       => api.delete(`/movements/${id}`),
+  getDeleted: ()       => api.get('/movements/deleted'),
+  restore:  (id)       => api.patch(`/movements/${id}/restore`),
   getStats: ()         => api.get('/movements/stats'),
 }
